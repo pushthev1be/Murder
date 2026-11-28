@@ -35,7 +35,11 @@ class Helper {
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (!line) continue;
-        try { const m = JSON.parse(line); const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); p(m.r); } } catch {}
+        try {
+          const m = JSON.parse(line);
+          if (m.event) { this.onEvent?.(m); continue; } // sent unasked (e.g. an app needs more room)
+          const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); p(m.r); }
+        } catch {}
       }
     });
     this.proc.stderr.on('data', d => { const s = String(d).trim(); if (s) console.error('[winhelper]', s.slice(0, 300)); });
@@ -64,7 +68,15 @@ class FakeHelper {
     let w = {}; try { w = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch {}
     try { fs.appendFileSync(this.file + '.log', JSON.stringify({ cmd, ...args, at: Date.now() }) + '\n'); } catch {}
     if (cmd === 'list') return { windows: w.windows || [], procs: w.procs || [] };
-    if (cmd === 'layout') return w.layoutReply || { ok: true, mins: w.mins || [] };
+    if (cmd === 'layout') {
+      // a test can make an app "grow itself" a moment after it's snapped, as ChatGPT does
+      for (const m of w.pushMins || []) {
+        if (this.pushed?.has(m[0]) || !(args.items || []).some(i => i.hwnd === m[0])) continue;
+        (this.pushed ||= new Set()).add(m[0]);
+        setTimeout(() => this.onEvent?.({ event: 'mins', mins: [m] }), 150);
+      }
+      return w.layoutReply || { ok: true, mins: w.mins || [] };
+    }
     return true;
   }
   close() {}
@@ -213,10 +225,11 @@ function parseInto(items, text) {
 
 // ---------- discovery loop ----------
 class Discovery {
-  constructor({ ownPids, onChange }) {
+  constructor({ ownPids, onChange, onMins }) {
     this.ownPids = ownPids;      // () => Set of pids of the desk's own ptys
     this.onChange = onChange;
     this.helper = process.env.DESK_FAKE_WINDOWS ? new FakeHelper(process.env.DESK_FAKE_WINDOWS) : new Helper();
+    this.helper.onEvent = m => { if (m.event === 'mins' && onMins) { const r = this.minsById(m.mins); if (Object.keys(r).length) onMins(r); } };
     this.items = [];
     this.hwndById = new Map();
     this.seenAt = new Map();     // id -> statusUpdatedAt the user has seen
@@ -314,13 +327,16 @@ class Discovery {
     const parkH = park.map(id => this.hwndById.get(id)).filter(Boolean).filter(h => !out.some(o => o.hwnd === h));
     this.lastDock = { items, dpr, out };
     return this.helper.call('layout', { items: out, park: parkH, hidden: !!hidden, marker: String(marker).slice(0, 40) }).then(r => {
-      if (r && Array.isArray(r.mins)) { // [hwnd, minW, minH] in screen pixels -> { id: [w, h] } in page pixels
-        const byHwnd = new Map([...this.hwndById].map(([id, h]) => [h, id]));
-        r.minsById = {};
-        for (const [h, w, ht] of r.mins) { const id = byHwnd.get(h); if (id) r.minsById[id] = [Math.ceil(w / dpr), Math.ceil(ht / dpr)]; }
-      }
+      if (r && Array.isArray(r.mins)) r.minsById = this.minsById(r.mins);
       return r;
     });
+  }
+  // [hwnd, minW, minH] in screen pixels -> { id: [w, h] } in page pixels
+  minsById(mins) {
+    const dpr = this.lastDock?.dpr || 1, out = {};
+    const byHwnd = new Map([...this.hwndById].map(([id, h]) => [h, id]));
+    for (const [h, w, ht] of mins || []) { const id = byHwnd.get(h); if (id) out[id] = [Math.ceil(w / dpr), Math.ceil(ht / dpr)]; }
+    return out;
   }
   release() { return this.helper.call('release'); }
   close() { clearInterval(this.timer); this.helper.close(); }

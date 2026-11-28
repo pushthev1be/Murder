@@ -149,7 +149,7 @@ function onMsg(m) {
         const old = appMins[id];
         if (!old || old[0] !== v[0] || old[1] !== v[1]) { appMins[id] = v; changed = true; }
       }
-      if (changed) { lastDockPayload = ''; render(); } // panes grow to fit, then windows re-snap
+      if (changed) { makeRoom(Object.keys(m.mins)); lastDockPayload = ''; render(); } // panes grow to fit, then windows re-snap
       break;
     }
     case 'redock':
@@ -261,6 +261,22 @@ function addToScreen(sid) {
     disposeTerm(victim); paneEls.delete(victim);
     toast(`Screen is full, so "${info(victim)?.title || 'a pane'}" was parked. It keeps running in the sidebar.`);
   }
+}
+
+// An app needs a bigger pane than the screen can give with everything on it (ChatGPT won't go
+// below ~480 px wide): park the panes you used least recently until it fits, so the app's window
+// never sticks out over its neighbours or past the desk. They keep running in the sidebar.
+function makeRoom(needIds) {
+  if (!state.layout || state.maximized) return;
+  const parked = [];
+  while (!fits(state.layout)) {
+    const victim = onScreen().filter(id => !needIds.includes(id))
+      .sort((a, b) => (lastFocusAt.get(a) || 0) - (lastFocusAt.get(b) || 0))[0];
+    if (!victim) break;
+    removeFromTree(victim); disposeTerm(victim); paneEls.delete(victim);
+    parked.push(info(victim)?.title || 'a pane');
+  }
+  if (parked.length) { save(); toast(`Made room for the app's window: parked ${parked.join(', ')}. ${parked.length === 1 ? 'It keeps' : 'They keep'} running in the sidebar.`); }
 }
 
 function placeAt(targetSid, edge, sid) {

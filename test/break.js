@@ -1014,6 +1014,35 @@ test('web chat: link opens, scratchpad survives reload, a bad link is refused', 
   assert(!p.errors.length, p.errors.join('; '));
 });
 
+// ---------- round 7: the screenshot (ChatGPT wider than its pane, sticking out of the desk) ----------
+for (const width of [1475, 1000]) fakeTest(`snap: ChatGPT that grows itself after snapping stays inside the desk (${width}px wide)`, async ({ desk, browser }) => {
+  // ChatGPT won't go below ~478 px: it grows a moment after being placed, which the helper reports
+  desk.setWindows({ ...CHATGPT, pushMins: [[1001, 478, 300]] });
+  const p = await page(browser, desk, { width, height: 910 });
+  await addShell(p); await addShell(p);
+  await sleep(3500);
+  // drop it beside the others, like in the screenshot: it gets a third of the screen
+  await p.click('.item[data-sid="x-win-1001"]'); await sleep(5000);
+  const r = await bodyRect(p, 'x-win-1001');
+  const stage = await p.$eval('#layoutRoot', e => { const b = e.getBoundingClientRect(); return { right: b.right, bottom: b.bottom }; });
+  assert(r.w >= 477, `pane is ${Math.round(r.w)} px but ChatGPT needs 478: its window sticks out over its neighbour`);
+  assert(r.x + 478 <= stage.right + 1, `ChatGPT's window would end at ${Math.round(r.x + 478)}, past the desk's edge at ${Math.round(stage.right)}`);
+  const it = docked(lastLayout(desk), 1001);
+  assert(it && Math.abs(it.w - r.w) <= 1, 'window not re-snapped to the bigger pane: ' + JSON.stringify(it));
+  const st = await desk.state();
+  assert(st.state.sessions.every(s => running(st.statuses[s.id])), 'making room stopped a session');
+});
+
+fakeTest('snap: after a reload the desk still knows ChatGPT needs a wider pane', async ({ desk, browser }) => {
+  desk.setWindows({ ...CHATGPT, pushMins: [[1001, 478, 300]] });
+  const p = await page(browser, desk, { width: 1475, height: 910 });
+  await addShell(p); await addShell(p); await sleep(3500);
+  await p.click('.item[data-sid="x-win-1001"]'); await sleep(4000);
+  await p.reload(); await p.waitForSelector('#sessionList'); await sleep(4500);
+  const r = await bodyRect(p, 'x-win-1001');
+  assert(r.w >= 477, `after reload the pane is ${Math.round(r.w)} px again: ChatGPT sticks out until it is moved`);
+});
+
 // ---------- runner ----------
 (async () => {
   const only = process.argv[2];

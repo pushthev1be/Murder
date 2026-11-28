@@ -204,6 +204,9 @@ const discovery = process.env.DESK_DEMO ? {
     for (const [id, e] of live) { const cc = discovery.deskSessions.get(e.proc.pid); if (cc) map[id] = cc; }
     broadcast({ t: 'ccmap', map });
   },
+  // a snapped app needs more room than its pane: the desk window in charge makes the pane bigger
+  // (remembered, so a desk window that connects or takes charge later gets them too)
+  onMins: mins => { Object.assign(knownMins, mins); sendMins(dockOwner); },
 });
 
 function computeStatus(e) {
@@ -224,6 +227,8 @@ const clients = new Set();
 // changes whenever the page files change, so open desk windows reload themselves after an update
 const BUILD = ['public/app.js', 'public/style.css', 'public/index.html'].map(f => { try { return fs.statSync(path.join(ROOT, f)).mtimeMs; } catch { return 0; } }).join('-');
 let dockOwner = null;
+const knownMins = {}; // pane id -> [w, h]: how small each snapped app will go
+function sendMins(ws) { if (ws && ws.readyState === 1 && Object.keys(knownMins).length) ws.send(JSON.stringify({ t: 'mins', mins: knownMins })); }
 function broadcast(msg) {
   const s = JSON.stringify(msg);
   for (const c of clients) if (c.readyState === 1) c.send(s);
@@ -268,7 +273,7 @@ function handleMsg(ws, m) {
     case 'ext-dock': // only the desk window you used last arranges embedded windows
       ws.visible = m.visible !== false;
       // the desk window in charge: a focused one always takes over; a visible one beats a hidden/minimized one
-      if (!dockOwner || dockOwner.readyState !== 1 || m.focused || (dockOwner.visible === false && ws.visible)) dockOwner = ws;
+      if (!dockOwner || dockOwner.readyState !== 1 || m.focused || (dockOwner.visible === false && ws.visible)) { if (dockOwner !== ws) sendMins(ws); dockOwner = ws; }
       if (ws === dockOwner) discovery.dock(m).then(r => {
         if (r && r.error) {
           // usually the desk window's title (which carries its marker) hasn't updated yet: try again shortly
@@ -284,7 +289,7 @@ function handleMsg(ws, m) {
       else console.log('[dock] ignored a layout from a desk window that is not in charge');
       break;
     case 'claim': // this desk window got focus: it now owns the embedded windows
-      if (dockOwner !== ws) { dockOwner = ws; ws.send(JSON.stringify({ t: 'redock' })); }
+      if (dockOwner !== ws) { dockOwner = ws; sendMins(ws); ws.send(JSON.stringify({ t: 'redock' })); }
       break;
     case 'ext-close': { // "continue here": end the outside Claude Code process so the desk can resume it
       const it = discovery.items.find(i => i.id === m.id && i.kind === 'cli');

@@ -9,6 +9,8 @@
 //          resizes, maximizes or minimizes the window itself (or you drag it), it's put back in its pane.
 //   release                   -> put every snapped window back where it was
 // If stdin closes or the desk window disappears, every window is put back.
+// Unasked, the helper also writes { event:"mins", mins:[[hwnd,minW,minH]] } when a snapped app
+// turns out to need more room than its pane (it grew itself a moment after being placed).
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -75,6 +77,9 @@ static class Program {
   static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
   static W.WinEventProc hookProc; // kept alive for the hooks
   static Timer fixTimer;          // puts windows back shortly after an app moved one of them
+  static System.IO.StreamWriter output;
+  static readonly object outLock = new object();
+  static void Write(object o) { lock (outLock) output.WriteLine(json.Serialize(o)); }
   const uint NOSIZE = 0x1, NOMOVE = 0x2, NOZORDER = 0x4, NOACTIVATE = 0x10, SHOWWINDOW = 0x40, NOOWNERZORDER = 0x200;
 
   static bool Same(W.RECT a, W.RECT b) { return a.L == b.L && a.T == b.T && a.R == b.R && a.B == b.B; }
@@ -223,11 +228,21 @@ static class Program {
       try {
         if (snapped.Count == 0 || !W.IsWindow(desk) || hidden) return;
         int now = Environment.TickCount;
+        var grew = new List<object>();
         foreach (var kv in snapped) {
           var s = kv.Value; var h = new IntPtr(kv.Key);
           if (!s.HaveGot || s.Moving || !W.IsWindow(h)) continue;
           W.RECT r; W.GetWindowRect(h, out r);
           if (Same(r, s.Got) && !W.IsIconic(h) && !W.IsZoomed(h)) continue;
+          // It grew past its pane on its own (ChatGPT enforces a minimum a moment after a resize):
+          // that is its minimum size. Don't fight it: tell the desk, which widens the pane.
+          var b = Borders(h);
+          if (!W.IsIconic(h) && !W.IsZoomed(h) && (r.R - r.L - b.L - b.R > s.Wd + 2 || r.B - r.T - b.T - b.B > s.Ht + 2)) {
+            int mw = s.MinW, mh = s.MinH;
+            Measure(s, r, b); s.Got = r;
+            if (s.MinW != mw || s.MinH != mh) grew.Add(new long[] { kv.Key, s.MinW, s.MinH });
+            continue;
+          }
           if (now - s.FixStart > 3000) { s.FixStart = now; s.Fixes = 0; }
           if (++s.Fixes > 6 && !W.IsIconic(h) && !W.IsZoomed(h)) { // it keeps changing itself: leave it be until the next layout
             s.Got = r; Measure(s, r, Borders(h));
@@ -236,6 +251,7 @@ static class Program {
           s.HaveGot = false;
         }
         PlaceAll(false);
+        if (grew.Count > 0) Write(new Dictionary<string, object> { { "event", "mins" }, { "mins", grew } });
       } catch { }
     }
   }
@@ -330,7 +346,7 @@ static class Program {
   static void Main() {
     try { W.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
     var stdin = new System.IO.StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-    var stdout = new System.IO.StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+    output = new System.IO.StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     fixTimer = new Timer(_ => FixSnapped(), null, Timeout.Infinite, Timeout.Infinite);
     new Thread(HookThread) { IsBackground = true }.Start();
     var lines = new BlockingCollection<string>();
@@ -352,7 +368,7 @@ static class Program {
         if (m.ContainsKey("id")) id = m["id"];
         r = Handle(m);
       } catch (Exception ex) { r = new Dictionary<string, object> { { "error", ex.Message } }; }
-      stdout.WriteLine(json.Serialize(new Dictionary<string, object> { { "id", id }, { "r", r } }));
+      Write(new Dictionary<string, object> { { "id", id }, { "r", r } });
     }
     ReleaseAll();
   }
