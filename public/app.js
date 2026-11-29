@@ -933,7 +933,7 @@ function buildExtPane(sid) {
   } else if (mode === 'dock') {
     body.append(h('div', { class: 'ext-card docked' },
       h('p', { class: 'muted' }, `Opening ${d.title}…`),
-      h('p', { class: 'muted' }, 'If it doesn\'t appear, click Re-dock. Pop out puts the window back where it was.'),
+      h('p', { class: 'muted' }, 'If it doesn\'t appear, click Re-dock. Unsnap puts the window back where it was.'),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { lastDocked.clear(); lastDockPayload = ''; syncDock(); bringToFront(sid); } }, 'Re-dock'))));
   } else if (mode === 'tx') {
     body.append(h('div', { class: 'tx-wrap' },
