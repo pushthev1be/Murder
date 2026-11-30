@@ -1,4 +1,4 @@
-// Session Desk — local server. Runs real terminal sessions (Claude Code, Codex, shells)
+// murder — local server. Runs real terminal sessions (Claude Code, Codex, shells)
 // in pseudo-terminals and serves the desk UI on 127.0.0.1 only.
 const http = require('http');
 const fs = require('fs');
@@ -37,15 +37,32 @@ const DEFAULT_STATE = {
   maximized: null,    // session id or null
   drafts: {},         // session id -> notes text for web sessions
 };
+// state.json is never silently replaced: each save also writes a copy to state.json.bak, and a file
+// that won't load is set aside (state.broken-<time>.json) before falling back to that backup.
+const BACKUP_FILE = STATE_FILE + '.bak';
+function readStateFile(file) {
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!s || !Array.isArray(s.projects) || !Array.isArray(s.sessions)) throw new Error('not a desk state');
+  return { ...DEFAULT_STATE, ...s };
+}
 function loadState() {
-  try { return { ...DEFAULT_STATE, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; }
-  catch { return structuredClone(DEFAULT_STATE); }
+  if (!fs.existsSync(STATE_FILE)) return structuredClone(DEFAULT_STATE);
+  try { return readStateFile(STATE_FILE); }
+  catch (err) {
+    const broken = path.join(DATA, `state.broken-${Date.now()}.json`);
+    try { fs.copyFileSync(STATE_FILE, broken); } catch {}
+    console.log(`[state] state.json could not be read (${err.message}); kept a copy as ${path.basename(broken)}`);
+    try { const s = readStateFile(BACKUP_FILE); console.log('[state] loaded the backup (state.json.bak)'); return s; }
+    catch { return structuredClone(DEFAULT_STATE); }
+  }
 }
 let state = loadState();
+if (!state.projects.length) state.projects = structuredClone(DEFAULT_STATE.projects);
 function saveState() {
   const tmp = STATE_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
   fs.renameSync(tmp, STATE_FILE);
+  try { fs.copyFileSync(STATE_FILE, BACKUP_FILE); } catch {} // the backup always matches the last good save
 }
 
 // ---------- providers ----------
@@ -81,7 +98,8 @@ function startSession(id, { resume = false, cols = 100, rows = 30 } = {}) {
   const rid = s.ccSessionId || s.resumeId;
   if (resume && s.provider === 'claude' && !s.command && UUID.test(rid || '')) command = `claude --resume ${rid}`;
   let cwd = s.cwd || projectCwd(s.projectId) || HOME;
-  if (!fs.existsSync(cwd)) cwd = HOME;
+  const missingCwd = fs.existsSync(cwd) ? null : cwd;
+  if (missingCwd) cwd = HOME;
   let file = 'powershell.exe', args = shellArgs(command);
   if (s.provider === 'claude' && !s.command && CLAUDE_EXE) {
     file = CLAUDE_EXE;
@@ -96,6 +114,9 @@ function startSession(id, { resume = false, cols = 100, rows = 30 } = {}) {
   live.set(id, entry);
   s.hasRun = true;
   saveState();
+  // say so instead of quietly starting somewhere else (as a desk message: text written into the
+  // terminal this early gets wiped, because the console clears the screen as it starts)
+  if (missingCwd) broadcast({ t: 'notice', id, text: `Folder not found (${missingCwd}), so it started in your home folder instead.` });
   proc.onData(data => {
     entry.chunks.push(data); entry.size += data.length;
     if (entry.size > SCROLLBACK_LIMIT * 1.5) { // trim to the limit in one go
@@ -229,19 +250,24 @@ function handleMsg(ws, m) {
       break;
     case 'ext-close': { // "continue here": end the outside Claude Code process so the desk can resume it
       const it = discovery.items.find(i => i.id === m.id && i.kind === 'cli');
-      if (it) { try { process.kill(it.pid); } catch {} setTimeout(() => discovery.poll(), 800); }
+      if (it) discovery.closeCli(it.pid).finally(() => setTimeout(() => discovery.poll(), 300));
       break;
     }
   }
 }
 
 // ---------- http ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const deletedIds = new Set(); // conversations/projects deleted while this server runs (ids are never reused)
+const MIME = { '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 const STATIC = {
   '/': 'public/index.html',
   '/app.js': 'public/app.js',
   '/style.css': 'public/style.css',
   '/icon.svg': 'public/icon.svg',
+  '/icon.png': 'public/icon.png',
+  '/icon-dark.png': 'public/icon-dark.png',
+  '/logo.png': 'public/logo.png',
+  '/logo-dark.png': 'public/logo-dark.png',
   '/vendor/xterm.js': 'node_modules/@xterm/xterm/lib/xterm.js',
   '/vendor/xterm.css': 'node_modules/@xterm/xterm/css/xterm.css',
   '/vendor/addon-fit.js': 'node_modules/@xterm/addon-fit/lib/addon-fit.js',
@@ -277,7 +303,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (!authed(req)) {
     res.writeHead(401, { 'Content-Type': 'text/plain' });
-    return res.end('Open Session Desk with start.cmd (or the link the server printed).');
+    return res.end('Open murder with start.cmd (or the link the server printed).');
   }
 
   if (url.pathname === '/api/state') {
@@ -288,12 +314,31 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'PUT' && sameOrigin(req)) {
       try {
         const next = JSON.parse(await readBody(req));
-        if (!Array.isArray(next.projects) || !Array.isArray(next.sessions)) throw new Error('bad state');
-        const removed = state.sessions.filter(s => !next.sessions.some(n => n.id === s.id));
-        state = { ...DEFAULT_STATE, ...next };
+        if (!Array.isArray(next.projects) || !next.projects.length || !Array.isArray(next.sessions)) throw new Error('bad state');
+        // Two desk windows can save at nearly the same time, each from a slightly old copy. So only what a
+        // window says it deleted is deleted; anything else it doesn't know about yet (made in the other
+        // window a moment ago) is kept, and its process keeps running.
+        const delS = new Set(Array.isArray(next.deletedSessions) ? next.deletedSessions : []);
+        const delP = new Set(Array.isArray(next.deletedProjects) ? next.deletedProjects : []);
+        delete next.deletedSessions; delete next.deletedProjects;
+        delS.forEach(id => deletedIds.add(id)); delP.forEach(id => deletedIds.add(id));
+        // ...and an old copy can't bring back something another window deleted
+        const nS = next.sessions.length, nP = next.projects.length;
+        next.sessions = next.sessions.filter(s => !deletedIds.has(s.id));
+        next.projects = next.projects.filter(p => !deletedIds.has(p.id));
+        if (!next.projects.length) throw new Error('bad state');
+        const dropped = nS - next.sessions.length + nP - next.projects.length;
+        const keptS = state.sessions.filter(s => !delS.has(s.id) && !next.sessions.some(n => n.id === s.id));
+        const keptP = state.projects.filter(p => !delP.has(p.id) && !next.projects.some(n => n.id === p.id));
+        const removed = state.sessions.filter(s => delS.has(s.id));
+        // scratchpad notes the sender hasn't seen yet are kept too (a cleared note is '' and still wins)
+        const drafts = { ...(state.drafts || {}), ...(next.drafts || {}) };
+        const keptD = Object.keys(drafts).length !== Object.keys(next.drafts || {}).length;
+        state = { ...DEFAULT_STATE, ...next, sessions: [...next.sessions, ...keptS], projects: [...next.projects, ...keptP], drafts };
         removed.forEach(s => stopSession(s.id));
         saveState();
-        broadcast({ t: 'state', state, from: url.searchParams.get('client') });
+        // if something was kept that the sender didn't know about, the sender needs the merged copy too
+        broadcast({ t: 'state', state, from: keptS.length || keptP.length || dropped || keptD ? null : url.searchParams.get('client') });
         res.writeHead(204); return res.end();
       } catch (err) { res.writeHead(400); return res.end(String(err.message)); }
     }
@@ -304,7 +349,8 @@ const server = http.createServer(async (req, res) => {
       const { url: target } = JSON.parse(await readBody(req));
       const u = new URL(target);
       if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('bad url');
-      openAppWindow(u.href, false);
+      if (process.env.DESK_DEMO) console.log('[demo] would open', u.href); // demos/tests never open real windows
+      else openAppWindow(u.href, false);
       res.writeHead(204); return res.end();
     } catch { res.writeHead(400); return res.end(); }
   }
@@ -353,7 +399,7 @@ server.on('upgrade', (req, sock, head) => {
   if (!authed(req) || req.headers.origin !== ORIGIN) { sock.destroy(); return; }
   wss.handleUpgrade(req, sock, head, ws => {
     clients.add(ws);
-    ws.send(JSON.stringify({ t: 'hello', build: BUILD }));
+    ws.send(JSON.stringify({ t: 'hello', build: BUILD, statuses: statusMap() })); // real statuses, also after a server restart
     ws.send(JSON.stringify({ t: 'discovered', items: discovery.items }));
     discovery.setActive(true);
     ws.on('message', raw => { try { handleMsg(ws, JSON.parse(raw)); } catch {} });
@@ -390,13 +436,13 @@ function openAppWindow(target, desk = true) {
 
 server.on('error', err => {
   if (err.code === 'EADDRINUSE') { // already running: just open another window onto it
-    console.log('Session Desk is already running — opening a window.');
+    console.log('murder is already running — opening a window.');
     openAppWindow(APP_URL);
     setTimeout(() => process.exit(0), 500);
   } else throw err;
 });
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Session Desk running at ${APP_URL}`);
+  console.log(`murder running at ${APP_URL}`);
   console.log('Closing the window does NOT stop your sessions. Close this console to stop everything.');
   // open a window only if no desk window already open reconnects (avoids piling up windows on restart)
   if (!process.argv.includes('--no-open')) setTimeout(() => { if (!clients.size) openAppWindow(APP_URL); }, 4000);

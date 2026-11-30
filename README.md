@@ -1,10 +1,12 @@
-# Session Desk
+# murder
+
+![murder](public/logo.png)
 
 One window for every AI agent and chat you have open: Claude Code, Codex, plain terminals, any CLI,
 plus ChatGPT and Claude desktop/web chats. Arrange them side by side, expand one, park the rest, and
 keep typing into each conversation on its own. You stay the filter between agents.
 
-![Session Desk with three conversations on screen](docs/screenshots/01-desk-milk.png)
+![murder with three conversations on screen](docs/screenshots/01-desk-milk.png)
 
 Windows only for now (it uses Windows APIs to find and arrange other apps' windows).
 
