@@ -254,7 +254,7 @@ class Discovery {
       // chat app + browser windows
       for (const w of r.windows) {
         const exe = procs.get(w.pid)?.exe || '';
-        if (/session desk$/i.test(w.title)) continue;
+        if (w.title.includes('⁣') && /^(\(\d+\) )?murder/i.test(w.title)) continue; // a murder desk window itself (its title carries the invisible marker)
         const app = APPS.find(a => a.exe.test(exe));
         if (app) {
           items.push({ id: `x-win-${w.hwnd}`, kind: 'app', provider: app.provider, title: w.title || app.label, where: app.label, hwnd: w.hwnd, pid: w.pid, status: 'appwin', min: w.min });
@@ -309,6 +309,8 @@ class Discovery {
     });
   }
   release() { return this.helper.call('release'); }
+  // end an outside Claude Code process and reset its terminal (falls back to a plain kill)
+  closeCli(pid) { return this.helper.call('closecli', { pid }).then(r => { if (!r || r.error || !r.killed) { try { process.kill(pid); } catch {} } }, () => { try { process.kill(pid); } catch {} }); }
   close() { clearInterval(this.timer); this.helper.close(); }
 }
 

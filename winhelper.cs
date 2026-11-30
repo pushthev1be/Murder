@@ -1,4 +1,4 @@
-// Session Desk window helper (compiled automatically by server.js with the csc.exe that ships with Windows).
+// murder window helper (compiled automatically by server.js with the csc.exe that ships with Windows).
 // Protocol: one JSON command per line on stdin, one JSON reply per line on stdout.
 //   list                      -> { windows:[{hwnd,pid,title,min,embedded}], procs:[[pid,ppid,exe]] }
 //   focus  {hwnd}             -> bring a window to the keyboard
@@ -43,6 +43,8 @@ static class W {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
@@ -57,13 +59,25 @@ static class W {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool Process32FirstW(IntPtr s, ref PE32 e);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool Process32NextW(IntPtr s, ref PE32 e);
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] public static extern bool FreeConsole();
+  [DllImport("kernel32.dll")] public static extern bool FlushConsoleInputBuffer(IntPtr h);
+  [DllImport("kernel32.dll")] public static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr h, uint code);
+  [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+  [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint mode);
+  [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint mode);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool WriteConsoleW(IntPtr h, string s, uint n, out uint written, IntPtr r);
 }
 
-class Snapped { public W.RECT Orig; public bool WasMin, WasMax; public int X, Y, Wd, Ht, MinW, MinH; public string Applied = ""; }
+class Snapped { public W.RECT Orig; public bool WasMin, WasMax; public int X, Y, Wd, Ht, MinW, MinH, OrigCorner; public bool Blended; public string Applied = ""; }
 
 static class Program {
   static readonly object gate = new object();
   static readonly Dictionary<long, Snapped> snapped = new Dictionary<long, Snapped>();
+  static readonly Dictionary<long, Snapped> parked = new Dictionary<long, Snapped>(); // minimized by us: their real original state
   static IntPtr desk = IntPtr.Zero;
   static string marker = "";
   static bool hidden = false, deskMin = false;
@@ -143,6 +157,11 @@ static class Program {
     var s = new Snapped { WasMin = W.IsIconic(h), WasMax = W.IsZoomed(h) };
     if (s.WasMin || s.WasMax) W.ShowWindow(h, 4); // SW_SHOWNOACTIVATE: restores
     W.GetWindowRect(h, out s.Orig);
+    // we minimized it ourselves when its pane was parked: what to give back is how it was before that
+    Snapped p;
+    if (parked.TryGetValue(k, out p)) { s.Orig = p.Orig; s.WasMin = p.WasMin; s.WasMax = p.WasMax; parked.Remove(k); }
+    W.SetWindowRgn(h, IntPtr.Zero, true); // drop any clip left by an older build of this helper
+    Blend(h, s);
     snapped[k] = s;
   }
 
@@ -151,6 +170,8 @@ static class Program {
     snapped.Remove(k);
     var h = new IntPtr(k);
     if (!W.IsWindow(h)) return;
+    Unblend(h, s); // its own frame, shadow and corners again
+    if (minimize) parked[k] = s; else parked.Remove(k);
     W.SetWindowPos(h, IntPtr.Zero, s.Orig.L, s.Orig.T, s.Orig.R - s.Orig.L, s.Orig.B - s.Orig.T, NOZORDER | NOACTIVATE);
     if (minimize || s.WasMin) W.ShowWindow(h, 7);      // SW_SHOWMINNOACTIVE
     else if (s.WasMax) W.ShowWindow(h, 3);
@@ -186,8 +207,81 @@ static class Program {
         if (gw > s.Wd + 2) s.MinW = Math.Max(s.MinW, gw);
         if (gh > s.Ht + 2) s.MinH = Math.Max(s.MinH, gh);
       }
-      if (raise) W.SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, NOMOVE | NOSIZE | NOACTIVATE | NOOWNERZORDER);
+      if (raise) Raise(h);
     }
+  }
+
+  // Blend a snapped window into its pane: no DWM shadow or frame (so it doesn't float above the
+  // desk), no accent border line, rounded corners like the pane. These are DWM settings, not a
+  // window region: apps like ChatGPT draw through DirectComposition, which regions don't clip.
+  // Release() puts every setting back.
+  const int DWMWA_NCRENDERING_POLICY = 2, DWMWA_CORNER = 33, DWMWA_BORDER_COLOR = 34;
+  static void Blend(IntPtr h, Snapped s) {
+    int v;
+    if (W.DwmGetWindowAttribute(h, DWMWA_CORNER, out v, 4) == 0) s.OrigCorner = v;
+    v = 1; W.DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, ref v, 4); // DISABLED: no shadow/frame
+    v = 2; W.DwmSetWindowAttribute(h, DWMWA_CORNER, ref v, 4);             // ROUND
+    v = unchecked((int)0xFFFFFFFE); W.DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref v, 4); // no border
+    s.Blended = true;
+  }
+  static void Unblend(IntPtr h, Snapped s) {
+    if (!s.Blended) return;
+    int v = 0; W.DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, ref v, 4); // USEWINDOWSTYLE
+    v = s.OrigCorner; W.DwmSetWindowAttribute(h, DWMWA_CORNER, ref v, 4);
+    v = unchecked((int)0xFFFFFFFF); W.DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref v, 4); // DEFAULT
+    s.Blended = false;
+  }
+
+  // Lift a snapped window above the desk without taking the keyboard. A plain HWND_TOP from this
+  // background process is ignored by Windows while the desk is the foreground window, so the
+  // snapped window stayed buried until clicked. Topmost-then-not-topmost is always allowed and
+  // leaves it at the top of the normal windows, right above the desk.
+  static void Raise(IntPtr h) {
+    const uint f = NOMOVE | NOSIZE | NOACTIVATE | NOOWNERZORDER;
+    W.SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, f); // HWND_TOPMOST
+    W.SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, f); // HWND_NOTOPMOST
+  }
+
+  // End a Claude Code process running in some other terminal and leave that terminal usable.
+  // Killing it skips its own cleanup, so the terminal stayed in mouse-tracking / raw VT input mode
+  // and every mouse move got typed as "^[[<35;..M". We attach to its console, end it, then switch
+  // those modes back off and say where the conversation went.
+  static object CloseCli(uint pid) {
+    // mouse tracking (all modes), focus events and bracketed paste off; cursor on; colours reset
+    var sb = new StringBuilder();
+    foreach (var c in new[] { "1000l", "1002l", "1003l", "1005l", "1006l", "1015l", "1004l", "2004l", "25h" }) sb.Append((char)27).Append("[?").Append(c);
+    sb.Append((char)27).Append("[0m");
+    string reset = sb.ToString(), note = "\r\n(This conversation moved into murder.)\r\n";
+    W.SetConsoleCtrlHandler(IntPtr.Zero, true); // don't let anything on that console stop us
+    W.FreeConsole();
+    bool attached = W.AttachConsole(pid);
+    bool killed = false;
+    IntPtr o = new IntPtr(-1), i = new IntPtr(-1);
+    try {
+      if (attached) {
+        o = W.CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        i = W.CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      }
+      uint n, mode;
+      // switch the terminal's reporting off first, so no mouse/focus codes slip in while it closes
+      if (o != new IntPtr(-1)) {
+        if (W.GetConsoleMode(o, out mode)) W.SetConsoleMode(o, mode | 0x1 | 0x4); // processed + VT output
+        W.WriteConsoleW(o, reset, (uint)reset.Length, out n, IntPtr.Zero);
+      }
+      IntPtr p = W.OpenProcess(0x0001 | 0x00100000 /*TERMINATE|SYNCHRONIZE*/, false, pid);
+      if (p != IntPtr.Zero) { killed = W.TerminateProcess(p, 1); W.WaitForSingleObject(p, 3000); W.CloseHandle(p); }
+      if (i != new IntPtr(-1)) {
+        W.FlushConsoleInputBuffer(i); // drop anything still queued
+        if (W.GetConsoleMode(i, out mode)) W.SetConsoleMode(i, (mode & ~0x200u) | 0x1 | 0x2 | 0x4); // no VT input; processed, line, echo
+      }
+      if (o != new IntPtr(-1)) W.WriteConsoleW(o, reset + note, (uint)(reset.Length + note.Length), out n, IntPtr.Zero);
+    } finally {
+      if (o != new IntPtr(-1)) W.CloseHandle(o);
+      if (i != new IntPtr(-1)) W.CloseHandle(i);
+      if (attached) W.FreeConsole();
+      W.SetConsoleCtrlHandler(IntPtr.Zero, false);
+    }
+    return new Dictionary<string, object> { { "killed", killed }, { "reset", attached } };
   }
 
   static void Focus(long k) {
@@ -203,6 +297,7 @@ static class Program {
     switch (m["cmd"] as string) {
       case "list": return List();
       case "focus": Focus(L(m["hwnd"])); return true;
+      case "closecli": return CloseCli((uint)L(m["pid"]));
       case "release": ReleaseAll(); return true;
       case "debug": lock (gate) {
         var o = W.IsWindow(desk) ? ViewportOnScreen() : new W.POINT();
@@ -233,8 +328,7 @@ static class Program {
         }
         foreach (var p in park) if (!want.ContainsKey(p) && W.IsWindow(new IntPtr(p))) W.ShowWindow(new IntPtr(p), 7);
         bool wasHidden = hidden;
-        hidden = m.ContainsKey("hidden") && m["hidden"] is bool && (bool)m["hidden"];
-        PlaceAll(added || (wasHidden && !hidden) || W.GetForegroundWindow() == desk);
+        hidden = m.ContainsKey("hidden") && m["hidden"] is bool && (bool)m["hidden"];        PlaceAll(added || (wasHidden && !hidden) || W.GetForegroundWindow() == desk);
         var mins = new List<object>();
         foreach (var kv in snapped) if (kv.Value.MinW > 0 || kv.Value.MinH > 0) mins.Add(new long[] { kv.Key, kv.Value.MinW, kv.Value.MinH });
         return new Dictionary<string, object> { { "ok", true }, { "mins", mins } };
@@ -256,6 +350,64 @@ static class Program {
     }
   }
 
+  // Clicking the desk while it is ALREADY the foreground window lifts it above the snapped windows
+  // without any foreground event, so the hook alone misses it. While the desk is in front, keep
+  // checking that every snapped window still sits above it and lift any that got buried.
+  static bool AboveDesk(IntPtr h) {
+    for (var w = W.GetWindow(desk, 3 /*GW_HWNDPREV*/); w != IntPtr.Zero; w = W.GetWindow(w, 3)) if (w == h) return true;
+    return false;
+  }
+  static void GuardThread() {
+    while (true) {
+      Thread.Sleep(60);
+      lock (gate) {
+        try {
+          if (snapped.Count == 0 || hidden || deskMin || !W.IsWindow(desk) || W.IsIconic(desk)) continue;
+          var fg = W.GetForegroundWindow();
+          if (fg == desk) {
+            foreach (var k in snapped.Keys) { var h = new IntPtr(k); if (W.IsWindow(h) && !W.IsIconic(h) && !AboveDesk(h)) Raise(h); }
+          } else if (snapped.ContainsKey(fg.ToInt64())) {
+            KeepTogether(fg); // you're typing in a snapped window: the desk and the others stay right under it
+          } // another app is in front: the whole desk group sits behind it together
+        } catch { }
+      }
+    }
+  }
+
+  // Is h part of the desk group: the desk, a snapped window, or a popup/menu they own?
+  static bool InGroup(IntPtr h) {
+    for (int i = 0; i < 4 && h != IntPtr.Zero; i++, h = W.GetWindow(h, 4 /*GW_OWNER*/))
+      if (h == desk || snapped.ContainsKey(h.ToInt64())) return true;
+    return false;
+  }
+  static bool Overlaps(IntPtr h, W.RECT d) {
+    W.RECT r; if (!W.GetWindowRect(h, out r)) return false;
+    return r.L < d.R && r.R > d.L && r.T < d.B && r.B > d.T;
+  }
+  // With a snapped window in front, nothing else may sit between it, the other snapped windows and
+  // the desk (another app wedged in there covers half the desk). Walk down from the front window until
+  // every group member is seen; if a visible window over the desk turns up first, restack the group
+  // directly under the front window. Moving windows *below* the foreground needs no special rights.
+  static void KeepTogether(IntPtr fg) {
+    W.RECT d; if (!W.GetWindowRect(desk, out d)) return;
+    int need = snapped.Count; // the other snapped windows + the desk
+    bool intruder = false;
+    for (var w = W.GetWindow(fg, 2 /*GW_HWNDNEXT*/); w != IntPtr.Zero && need > 0; w = W.GetWindow(w, 2)) {
+      if (w == desk || snapped.ContainsKey(w.ToInt64())) { need--; continue; }
+      if (InGroup(w) || !W.IsWindowVisible(w) || W.IsIconic(w)) continue;
+      if (Overlaps(w, d)) { intruder = true; break; }
+    }
+    if (!intruder) return;
+    const uint f = NOMOVE | NOSIZE | NOACTIVATE;
+    var after = fg;
+    foreach (var k in snapped.Keys) {
+      var h = new IntPtr(k);
+      if (h == fg || !W.IsWindow(h) || W.IsIconic(h)) continue;
+      W.SetWindowPos(h, after, 0, 0, 0, 0, f); after = h;
+    }
+    W.SetWindowPos(desk, after, 0, 0, 0, 0, f);
+  }
+
   static void HookThread() {
     hookThread = W.GetCurrentThreadId();
     hookProc = OnWinEvent;
@@ -271,6 +423,7 @@ static class Program {
     var stdin = new System.IO.StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
     var stdout = new System.IO.StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     new Thread(HookThread) { IsBackground = true }.Start();
+    new Thread(GuardThread) { IsBackground = true }.Start();
     var lines = new BlockingCollection<string>();
     new Thread(() => { string l; while ((l = stdin.ReadLine()) != null) lines.Add(l); lines.CompleteAdding(); }) { IsBackground = true }.Start();
     while (true) {

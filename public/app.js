@@ -1,4 +1,4 @@
-/* Session Desk — client */
+/* murder — client */
 (() => {
 'use strict';
 
@@ -12,6 +12,7 @@ const h = (tag, attrs = {}, ...kids) => {
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? '' : v);
   }
+  if (el.title && !el.hasAttribute('aria-label') && /icon-btn/.test(el.className)) el.setAttribute('aria-label', el.title.split('(')[0].trim());
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
   return el;
 };
@@ -21,21 +22,22 @@ const MARKER = '\u2063' + [...CLIENT.slice(2, 8)].map(c => c.charCodeAt(0).toStr
 
 const ICONS = {
   claude: '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>',
-  codex: '<svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 18h7"/></svg>',
-  shell: '<svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 18h7"/></svg>',
-  custom: '<svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 18h7"/></svg>',
-  web: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg>',
-  expand: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
-  restore: '<svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>',
+  // one outline set: 24 px grid, 1.75 stroke, round caps (Lucide-style)
+  codex: '<svg viewBox="0 0 24 24"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><path d="m9 10 2 2-2 2M13 14h2"/></svg>',
+  shell: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>',
+  custom: '<svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>',
+  web: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  expand: '<svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  restore: '<svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
   park: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
-  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-  parkSide: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16M8 10l2 2-2 2"/></svg>',
-  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  parkSide: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M15 3v18M8 9l3 3-3 3"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
 };
 ICONS.chatgpt = '<svg viewBox="0 0 24 24"><path d="M12 3.5a4 4 0 0 1 4 4v3l-4 2.3-4-2.3v-3a4 4 0 0 1 4-4z"/><path d="M8 10.5 4.6 12.4a4 4 0 0 0 4 6.9L12 17.3M16 10.5l3.4 1.9a4 4 0 0 1-4 6.9L12 17.3"/></svg>';
-ICONS.front = '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+ICONS.front = '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M2 9h20M6 6.5h.01M9 6.5h.01"/></svg>';
 ICONS.dock = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 8v7M8.5 11.5 12 15l3.5-3.5"/></svg>';
 const LABEL = { claude: 'Claude Code', codex: 'Codex', shell: 'Terminal', custom: 'Command', web: 'Web chat', chatgpt: 'ChatGPT' };
 const STATUS_TEXT = { working: 'working', waiting: 'needs you', idle: 'idle', stopped: 'not running', link: 'opens in its own window', appwin: 'desktop window', gone: 'closed' };
@@ -56,9 +58,13 @@ const paneEls = new Map();   // sid -> pane element (kept across re-renders)
 
 // ---------- server sync ----------
 let saveTimer = null;
+// deletions are sent explicitly: the server keeps anything it has that this window simply hasn't seen yet
+const deleted = { sessions: new Set(), projects: new Set() };
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
-  return fetch('/api/state?client=' + CLIENT, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) })
+  const body = { ...state, deletedSessions: [...deleted.sessions], deletedProjects: [...deleted.projects] };
+  return fetch('/api/state?client=' + CLIENT, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(r => { if (r.ok) { body.deletedSessions.forEach(id => deleted.sessions.delete(id)); body.deletedProjects.forEach(id => deleted.projects.delete(id)); } })
     .catch(() => toast('Could not save layout'));
 }
 function save() {
@@ -70,11 +76,26 @@ function commit() { save(); render(); }
 let ws = null, wsBackoff = 500;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { wsBackoff = 500; for (const sid of terms.keys()) attach(sid); if (document.hasFocus()) send({ t: 'claim' }); lastDockPayload = ''; syncDock(); };
+  ws.onopen = () => { wsBackoff = 500; setOffline(false); for (const sid of terms.keys()) attach(sid); if (document.hasFocus()) send({ t: 'claim' }); lastDockPayload = ''; syncDock(); };
   ws.onmessage = ev => onMsg(JSON.parse(ev.data));
-  ws.onclose = () => { setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 2500); };
+  ws.onclose = () => { setOffline(true); setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 2500); };
 }
-function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+// a banner while the desk server can't be reached; anything you try meanwhile says it didn't go through
+let offlineTimer = null, offlineToastAt = 0;
+function setOffline(on) {
+  clearTimeout(offlineTimer);
+  const show = v => document.body.classList.toggle('offline', v);
+  if (on) offlineTimer = setTimeout(() => show(true), 1200); // ignore a quick reconnect
+  else show(false);
+}
+function send(msg) {
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(msg)); return true; }
+  if (msg.t === 'input' || msg.t === 'start' || msg.t === 'stop' || msg.t === 'ext-close') {
+    if (Date.now() - offlineToastAt > 3000) { offlineToastAt = Date.now(); toast("Not connected to the desk server, so that didn't go through. Start it with start.cmd."); }
+    if (msg.t === 'start') setTimeout(() => updateOverlay(msg.id), 50);
+  }
+  return false;
+}
 
 function onMsg(m) {
   switch (m.t) {
@@ -107,11 +128,21 @@ function onMsg(m) {
       renderStatusBits(m.id);
       break;
     case 'state':
-      if (m.from !== CLIENT) { state = m.state; ensureStateShape(); applyGround(state.ground); render(); }
+      if (m.from === CLIENT) break;
+      // unsaved changes here (e.g. a conversation made a moment ago): save them first instead of
+      // dropping them; the server merges both windows' changes and sends the result back to everyone
+      if (saveTimer) { saveNow(); break; }
+      state = m.state; ensureStateShape(); applyGround(state.ground); render();
       break;
     case 'hello':
       if (window.__build && window.__build !== m.build) location.reload(); // the desk was updated
       window.__build = m.build;
+      if (m.statuses) { // the server's real view (sessions don't survive a server restart)
+        Object.assign(statuses, m.statuses);
+        for (const [sid, t] of terms) { t.alive = statuses[sid] && statuses[sid] !== 'stopped'; updateOverlay(sid); }
+        renderSidebar();
+        for (const sid of Object.keys(m.statuses)) renderStatusBits(sid);
+      }
       break;
     case 'mins': {
       let changed = false;
@@ -122,6 +153,9 @@ function onMsg(m) {
       if (changed) { lastDockPayload = ''; render(); } // panes grow to fit, then windows re-snap
       break;
     }
+    case 'notice': // something the server wants you to know about a conversation
+      toast(`${info(m.id)?.title || 'Conversation'}: ${m.text}`);
+      break;
     case 'redock':
       lastDockPayload = ''; lastDocked.clear(); syncDock();
       break;
@@ -263,6 +297,8 @@ function replacePane(targetSid, sid) {
 
 function ensureStateShape() {
   state.drafts ||= {}; state.extAssign ||= {}; state.extDock ||= {}; state.extCollapsed ??= false;
+  // a pane for a conversation that no longer exists (deleted in another window) would be an empty box
+  for (const sid of onScreen()) if (!isExt(sid) && !session(sid)) removeFromTree(sid);
 }
 function setDiscovered(items) {
   discovered = items;
@@ -276,12 +312,21 @@ function session(sid) { return state.sessions.find(s => s.id === sid); }
 function info(sid) {
   if (!isExt(sid)) return session(sid);
   const d = ext(sid) || lastExt.get(sid);
-  return d ? { ...d, gone: !ext(sid) } : null;
+  if (d) return { ...d, gone: !ext(sid) };
+  // closed before this page loaded (e.g. across a restart): enough to show a "closed" pane you can
+  // remove, or resume when it was a Claude Code session (its id carries the conversation id)
+  const cc = /^x-cc-(.+)$/.exec(sid);
+  return cc
+    ? { id: sid, kind: 'cli', provider: 'claude', title: 'Closed Claude Code session', sessionId: cc[1], where: 'a terminal', gone: true }
+    : { id: sid, kind: 'app', provider: 'web', title: 'Closed window', where: 'its own window', gone: true };
 }
 // app windows dock into their pane by default; Claude Code CLI sessions show a live transcript unless docked
 const docksWindow = sid => { const d = ext(sid); return !!(d && d.hwnd && (state.extDock[sid] ?? (d.kind === 'app' || d.hostTerminal))); };
 function project(pid) { return state.projects.find(p => p.id === pid); }
 
+// the + on an outside Claude Code session brings it into the desk ready to chat (no extra
+// "Move into desk" click); it only asks first when the session is busy, since moving interrupts it
+const plusMovesIn = sid => { const d = isExt(sid) ? info(sid) : null; return !!(d && d.kind === 'cli' && !d.gone); };
 function showSession(sid) {
   if (isOn(sid)) { if (state.maximized && state.maximized !== sid) state.maximized = sid; commit(); focusPane(sid, true); return; }
   addToScreen(sid); commit(); focusPane(sid, true);
@@ -298,21 +343,25 @@ function toggleMax(sid) {
   commit(); focusPane(sid);
 }
 function startSess(sid, resume = false) {
+  if (!ws || ws.readyState !== 1) { send({ t: 'start', id: sid }); return; } // says right away that it can't
   const ss = session(sid); if (ss) ss.hasRun = true;
   const t = terms.get(sid);
   const dims = t ? t.fit.proposeDimensions() : null;
   // make sure the server knows about this session before asking it to start
-  saveNow().then(() => send({ t: 'start', id: sid, resume, cols: dims?.cols || 100, rows: dims?.rows || 30 }));
+  saveNow().then(() => {
+    if (!send({ t: 'start', id: sid, resume, cols: dims?.cols || 100, rows: dims?.rows || 30 }) && t) { t.alive = false; updateOverlay(sid); }
+  });
   if (t) { t.term.reset(); t.alive = true; t.cols = t.rows = 0; updateOverlay(sid); setTimeout(() => { fitTerm(sid); t.term.focus(); }, 50); }
 }
-function removeSession(sid) {
+async function removeSession(sid) {
   if (isExt(sid)) { removeFromTree(sid); paneEls.delete(sid); lastExt.delete(sid); delete state.extAssign[sid]; commit(); return; }
   const s = session(sid);
   if (!s) return;
   const running = statuses[sid] && !['stopped', 'link'].includes(statuses[sid]);
-  if (running && !confirm(`"${s.title}" is still running. Stop it and remove it from the desk?`)) return;
+  if (running && !(await ask('confirm', `"${s.title}" is still running. Stop it and remove it from the desk?`))) return;
   removeFromTree(sid); disposeTerm(sid);
   state.sessions = state.sessions.filter(x => x.id !== sid);
+  deleted.sessions.add(sid);
   commit();
 }
 // ---------- outside sessions ----------
@@ -320,10 +369,11 @@ function bringToFront(sid) { send({ t: 'ext-focus', id: sid }); }
 function setDock(sid, on) { state.extDock[sid] = on; paneEls.delete(sid); commit(); }
 function extProject(d) { return state.extAssign[d.id] && project(state.extAssign[d.id]) ? state.extAssign[d.id] : null; }
 // take a Claude Code session that's running elsewhere and reopen the same conversation inside the desk
-function continueHere(sid, closeOriginal) {
+async function continueHere(sid, closeOriginal, askOnlyIfBusy = false) {
   const d = info(sid);
   if (!d || d.kind !== 'cli') return;
-  if (closeOriginal && !confirm(`Move "${d.title}" into the desk?\n\nThis closes it in ${d.where} and reopens the same conversation here (claude --resume). If it's in the middle of something, that step gets interrupted.`)) return;
+  const needAsk = closeOriginal && (!askOnlyIfBusy || statuses[sid] === 'working');
+  if (needAsk && !(await ask('confirm', `Move "${d.title}" into the desk?\n\nThis closes it in ${d.where} and reopens the same conversation here (claude --resume). If it's in the middle of something, that step gets interrupted.`))) return false;
   if (closeOriginal) send({ t: 'ext-close', id: sid });
   const s = {
     id: uid('s'), title: d.title, provider: 'claude', projectId: extProject(d) || state.projects[0].id,
@@ -343,7 +393,11 @@ let lastDocked = new Set();
 let lastDockPayload = '';
 function syncDock() {
   cancelAnimationFrame(dockRaf);
-  dockRaf = requestAnimationFrame(() => {
+  dockRaf = requestAnimationFrame(syncDockNow);
+}
+function syncDockNow() {
+  cancelAnimationFrame(dockRaf);
+  {
     if (!state) return;
     const items = [];
     for (const [sid, pane] of paneEls) {
@@ -362,9 +416,25 @@ function syncDock() {
     if (payload === lastDockPayload && !park.length) return;
     lastDockPayload = payload;
     send({ t: 'ext-dock', items, park, dpr: devicePixelRatio, hidden: dockHidden, marker: MARKER, visible: !document.hidden, focused: document.hasFocus() });
-  });
+  }
 }
-function hideDocked(on) { if (dockHidden !== on) { dockHidden = on; syncDock(); } }
+// Snapped windows sit above the desk, so anything the page draws over a pane (menus, dialogs, prompts,
+// drag hints) has to tuck them behind it first. Several things can want that at once, hence reasons.
+const hideReasons = new Set();
+function hideDocked(on, reason = 'ui', now = false) {
+  if (on) hideReasons.add(reason); else hideReasons.delete(reason);
+  const want = hideReasons.size > 0;
+  if (dockHidden !== want) { dockHidden = want; now ? syncDockNow() : syncDock(); }
+}
+const anyDocked = () => [...paneEls.keys()].some(sid => isExt(sid) && docksWindow(sid) && paneEls.get(sid).isConnected);
+// confirm()/prompt() block the page, so tuck snapped windows away *before* asking
+const tick = ms => new Promise(r => setTimeout(r, ms));
+async function ask(kind, msg, def) {
+  const hide = anyDocked();
+  if (hide) { hideDocked(true, 'ask', true); await tick(120); }
+  try { return kind === 'confirm' ? confirm(msg) : prompt(msg, def); }
+  finally { if (hide) hideDocked(false, 'ask'); }
+}
 addEventListener('resize', syncDock);
 addEventListener('focus', () => { send({ t: 'claim' }); lastDockPayload = ''; syncDock(); });
 document.addEventListener('visibilitychange', () => { send({ t: 'visible', on: !document.hidden }); if (!document.hidden) { lastDockPayload = ''; syncDock(); } });
@@ -417,7 +487,7 @@ function focusPane(sid, flash = false) {
   }
   const t = terms.get(sid);
   if (t) t.term.focus();
-  else if (isExt(sid) && docksWindow(sid)) setTimeout(() => bringToFront(sid), 120);
+  else if (isExt(sid) && docksWindow(sid)) setTimeout(() => { if (!dockHidden) bringToFront(sid); }, 120); // not over an open menu/dialog
   else el?.querySelector('textarea')?.focus();
   renderSidebar();
 }
@@ -431,8 +501,8 @@ const TERM_DARK = {
 const GROUNDS = ['milk', 'sand', 'peach', 'ember'];
 const groundBg = () => getComputedStyle(document.documentElement).getPropertyValue('--term-bg').trim() || '#fffdf9';
 function termTheme() {
-  if (state && state.ground === 'ember') return TERM_DARK;
-  const bg = groundBg();
+  const bg = groundBg(); // terminals take the pane's own background, so there's no box inside the pane
+  if (state && state.ground === 'ember') return { ...TERM_DARK, background: bg, cursorAccent: bg };
   return { ...TERM_THEME, background: bg, cursorAccent: bg };
 }
 function applyGround(g) {
@@ -475,7 +545,8 @@ function ensureTerm(sid, host) {
     if (e.ctrlKey && e.shiftKey && (e.key === 'C' || e.key === 'c') && term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'V' || e.key === 'v')) { navigator.clipboard.readText().then(x => term.paste(x)); return false; }
     if (e.ctrlKey && e.key === 'c' && term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); return false; }
-    if (globalShortcut(e)) return false;
+    // handled here, so stop it reaching the page's own shortcut listener too (it would toggle twice)
+    if (globalShortcut(e)) { e.preventDefault(); e.stopPropagation(); return false; }
     return true;
   });
   t = { term, fit, el, host, cols: 0, rows: 0, alive: statuses[sid] && statuses[sid] !== 'stopped' };
@@ -586,7 +657,7 @@ function itemRow(sid, on) {
   const isOnScreen = on.includes(sid);
   const sub = isExt(sid) ? `${d.kind === 'cli' ? 'Claude Code · ' : ''}${d.where}` : LABEL[d.provider];
   const item = h('div', {
-    class: 'item' + (isOnScreen ? ' on' : '') + (st === 'gone' ? ' gone' : ''), draggable: 'true', 'data-sid': sid,
+    class: 'item' + (isOnScreen ? ' on' : '') + (sid === focusedId ? ' focused' : '') + (st === 'gone' ? ' gone' : ''), draggable: 'true', 'data-sid': sid,
     title: `${d.title}\n${sub} · ${STATUS_TEXT[st] || st}\nClick to ${isOnScreen ? 'focus' : 'open'} · drag onto a pane edge to split · right-click for more`,
     onclick: e => { if (e.target.closest('.icon-btn')) return; showSession(sid); },
     oncontextmenu: e => { e.preventDefault(); sessionMenu(sid, e); },
@@ -595,10 +666,10 @@ function itemRow(sid, on) {
     h('div', { class: 'meta' },
       h('div', { class: 'title' }, d.title),
       h('div', { class: 'sub' }, h('span', { class: 'subtxt' }, sub),
-        st === 'waiting' ? h('span', { class: 'badge' }, '· needs you') : (!isOnScreen && unread.has(sid) && st !== 'working' ? h('span', { class: 'badge', style: 'color:var(--muted)' }, '· new output') : null))),
+        st === 'waiting' ? h('span', { class: 'badge' }, 'needs you') : (!isOnScreen && unread.has(sid) && st !== 'working' ? h('span', { class: 'badge quiet' }, 'new output') : null))),
     isOnScreen
       ? h('button', { class: 'icon-btn', title: 'Park (hide pane, keep it running)', html: ICONS.parkSide, onclick: () => park(sid) })
-      : h('button', { class: 'icon-btn', title: 'Put on screen', html: ICONS.plus, onclick: () => showSession(sid) }));
+      : h('button', { class: 'icon-btn', title: plusMovesIn(sid) ? 'Move into desk (resume it here so you can chat)' : 'Put on screen', html: ICONS.plus, onclick: async () => { if (!plusMovesIn(sid) || (await continueHere(sid, true, true)) === false) showSession(sid); } }));
   item.addEventListener('dragstart', e => startDrag(e, sid, item));
   item.addEventListener('dragend', endDrag);
   return item;
@@ -657,7 +728,7 @@ function renderSidebar() {
   const total = new Set([...state.sessions.map(s => s.id), ...discovered.map(d => d.id), ...on]).size;
   $('#stageCount').textContent = `${on.length} of ${total} conversation${total === 1 ? '' : 's'}`;
   const waiting = [...state.sessions.map(s => s.id), ...discovered.map(d => d.id)].filter(id => statuses[id] === 'waiting').length;
-  document.title = (waiting ? `(${waiting}) Session Desk` : 'Session Desk') + MARKER;
+  document.title = (waiting ? `(${waiting}) murder` : 'murder') + MARKER;
 }
 
 function renderStatusBits(sid) {
@@ -674,9 +745,6 @@ function renderStatusBits(sid) {
 
 function renderStage() {
   const root = $('#layoutRoot');
-  // drop panes for outside windows we no longer know anything about (e.g. closed before a restart)
-  // (only once discovery has reported, so a just-started desk doesn't drop them all)
-  if (discovered.length) for (const sid of onScreen()) if (isExt(sid) && !info(sid)) removeFromTree(sid);
   const on = onScreen();
   // dispose terminals whose panes left the screen (e.g. changed in another window)
   for (const sid of [...terms.keys()]) if (!on.includes(sid) || !session(sid)) disposeTerm(sid);
@@ -838,7 +906,7 @@ function buildExtPane(sid) {
   } else if (mode === 'dock') {
     body.append(h('div', { class: 'ext-card docked' },
       h('p', { class: 'muted' }, `Opening ${d.title}…`),
-      h('p', { class: 'muted' }, 'If it doesn\'t appear, click Re-dock. Pop out puts the window back where it was.'),
+      h('p', { class: 'muted' }, 'If it doesn\'t appear, click Re-dock. Unsnap puts the window back where it was.'),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { lastDocked.clear(); lastDockPayload = ''; syncDock(); bringToFront(sid); } }, 'Re-dock'))));
   } else if (mode === 'tx') {
     body.append(h('div', { class: 'tx-wrap' },
@@ -898,7 +966,7 @@ function startDrag(e, sid, el) {
   dragSid = sid;
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', info(sid)?.title || '');
-  hideDocked(true);
+  hideDocked(true, 'drag');
   el.classList.add('dragging');
   closeMenu();
 }
@@ -906,7 +974,7 @@ function endDrag() {
   document.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging'));
   $('#dropHint').classList.add('hidden');
   dragSid = null;
-  hideDocked(false);
+  hideDocked(false, 'drag');
 }
 function edgeFor(e, pane) {
   const r = pane.getBoundingClientRect();
@@ -955,23 +1023,52 @@ $('#layoutRoot').parentElement.addEventListener('drop', e => { if (dragSid && !s
 document.addEventListener('dragover', e => { if (dragSid && !e.target.closest?.('.pane')) $('#dropHint').classList.add('hidden'); });
 
 // ---------- menus ----------
+let menuReturnFocus = null;
 function showMenu(anchor, items) {
   const m = $('#menu');
   m.innerHTML = '';
+  m.setAttribute('role', 'menu');
   for (const it of items) {
-    if (it.sep) m.append(h('div', { class: 'sep' }));
-    else if (it.hdr) m.append(h('div', { class: 'hdr' }, it.hdr));
-    else m.append(h('div', { class: 'mi' + (it.danger ? ' danger' : ''), onclick: () => { closeMenu(); it.act(); } }, it.label));
+    if (it.sep) m.append(h('div', { class: 'sep', role: 'separator' }));
+    else if (it.hdr) m.append(h('div', { class: 'hdr', role: 'presentation' }, it.hdr));
+    else m.append(h('button', { class: 'mi' + (it.danger ? ' danger' : ''), role: 'menuitem', tabindex: '-1', onclick: () => { closeMenu(); it.act(); } }, it.label));
   }
+  menuReturnFocus = document.activeElement;
   m.classList.remove('hidden');
+  // keyboard: the first item gets focus only when the menu was opened from the keyboard
+  if (!(anchor instanceof MouseEvent) || anchor.detail === 0) requestAnimationFrame(() => m.querySelector('.mi')?.focus());
   let x, y;
   if (anchor instanceof Event) { x = anchor.clientX; y = anchor.clientY; }
   else { const r = anchor.getBoundingClientRect(); x = r.right - m.offsetWidth; y = r.bottom + 4; }
   x = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8));
   y = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8));
   m.style.left = x + 'px'; m.style.top = y + 'px';
+  const mr = m.getBoundingClientRect();
+  const overSnapped = [...paneEls].some(([sid, pane]) => {
+    if (!isExt(sid) || !docksWindow(sid) || !pane.isConnected) return false;
+    const r = $('.pane-body', pane).getBoundingClientRect();
+    return mr.left < r.right && mr.right > r.left && mr.top < r.bottom && mr.bottom > r.top;
+  });
+  hideDocked(overSnapped, 'menu', true);
 }
-function closeMenu() { $('#menu').classList.add('hidden'); }
+function closeMenu() {
+  const m = $('#menu');
+  if (m.classList.contains('hidden')) return;
+  const hadFocus = m.contains(document.activeElement);
+  m.classList.add('hidden'); hideDocked(false, 'menu');
+  if (hadFocus && menuReturnFocus?.isConnected) menuReturnFocus.focus();
+}
+// arrow keys / Home / End move through the menu, Esc closes it, Tab leaves it
+$('#menu').addEventListener('keydown', e => {
+  const items = [...$('#menu').querySelectorAll('.mi')];
+  const i = items.indexOf(document.activeElement);
+  const go = n => { e.preventDefault(); items[(n + items.length) % items.length]?.focus(); };
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i < 0 ? items.length - 1 : i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(items.length - 1);
+  else if (e.key === 'Tab') closeMenu();
+});
 document.addEventListener('mousedown', e => { if (!e.target.closest('#menu')) closeMenu(); });
 
 function extMenu(sid, anchor) {
@@ -1001,10 +1098,10 @@ function sessionMenu(sid, anchor) {
   const items = [];
   items.push(on ? { label: 'Park (keep running)', act: () => park(sid) } : { label: 'Put on screen', act: () => showSession(sid) });
   if (on) items.push({ label: state.maximized === sid ? 'Restore layout' : 'Expand', act: () => toggleMax(sid) });
-  items.push({ label: 'Rename…', act: () => { const t = prompt('Name', s.title); if (t && t.trim()) { s.title = t.trim(); commit(); } } });
+  items.push({ label: 'Rename…', act: async () => { const t = await ask('prompt', 'Name', s.title); if (t && t.trim()) { s.title = t.trim(); commit(); } } });
   if (s.provider === 'web') {
     items.push({ label: 'Open chat window', act: () => openWeb(s) });
-    items.push({ label: 'Change link…', act: () => { const u = prompt('Chat link', s.url || ''); if (u) { s.url = u.trim(); commit(); } } });
+    items.push({ label: 'Change link…', act: async () => { const u = await ask('prompt', 'Chat link', s.url || ''); if (u && u.trim()) { s.url = u.trim(); commit(); } } });
   } else {
     if (st && st !== 'stopped') items.push({ label: 'Stop', act: () => send({ t: 'stop', id: sid }) });
     if ((s.provider === 'claude' || s.provider === 'codex') && !s.command) items.push({ label: 'Restart & resume last conversation', act: () => { showSession(sid); setTimeout(() => startSess(sid, true), 80); } });
@@ -1029,7 +1126,7 @@ function projectMenu(p, anchor) {
   ];
   if (state.projects.length > 1) items.push({ label: 'Delete project', danger: true, act: () => {
     if (sess.length) return toast('Move or remove its conversations first');
-    state.projects = state.projects.filter(x => x.id !== p.id); commit(); } });
+    state.projects = state.projects.filter(x => x.id !== p.id); deleted.projects.add(p.id); commit(); } });
   showMenu(anchor, items);
 }
 
@@ -1053,7 +1150,7 @@ function openNewSession(pid) {
   sel.value = pid || (focusedId && session(focusedId)?.projectId) || state.projects[0].id;
   formS.cwd.value = project(sel.value)?.cwd || home;
   syncKindFields();
-  hideDocked(true);
+  hideDocked(true, 'dialog');
   dlgS.showModal();
   formS.title.focus();
 }
@@ -1090,7 +1187,7 @@ function openProjectDialog(p) {
   $('#dlgProjectTitle').textContent = p ? 'Edit project' : 'New project';
   formP.name.value = p?.name || '';
   formP.cwd.value = p?.cwd || home;
-  hideDocked(true);
+  hideDocked(true, 'dialog');
   dlgP.showModal();
   formP.name.focus();
 }
@@ -1163,8 +1260,8 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 3200);
 }
 
-dlgS.addEventListener('close', () => hideDocked(false));
-dlgP.addEventListener('close', () => hideDocked(false));
+dlgS.addEventListener('close', () => hideDocked(false, 'dialog'));
+dlgP.addEventListener('close', () => hideDocked(false, 'dialog'));
 
 // ---------- boot ----------
 fetch('/api/state').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
@@ -1177,6 +1274,6 @@ fetch('/api/state').then(r => { if (!r.ok) throw new Error(r.status); return r.j
   const first = onScreen()[0];
   if (first) setTimeout(() => focusPane(first), 300);
 }).catch(() => {
-  document.body.innerHTML = '<p style="padding:40px;font:15px Segoe UI">Session Desk isn\'t authorised in this window. Launch it with <b>start.cmd</b>.</p>';
+  document.body.innerHTML = '<p style="padding:40px;font:15px Segoe UI">murder isn\'t authorised in this window. Launch it with <b>start.cmd</b>.</p>';
 });
 })();
